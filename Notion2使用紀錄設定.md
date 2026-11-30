@@ -51,7 +51,7 @@ CREATE TABLE (
 ## 目前狀態（2026-09-28）
 
 - 程式與本機回歸測試已完成。
-- `notion2` 已確認連到 `andesnice@gmail.com`／「韋銘's Notion」，不是「玄門真宗」。
+- `notion2` 已確認連到正確的個人工作區，不是「玄門真宗」。
 - 使用紀錄 DB 已建立，並回讀確認 10 個欄位與 select 選項符合本文件規格。
 - Apps Script 已設定 `REG_FORM_USAGE_LOG_NOTION_TOKEN`／`REG_FORM_USAGE_LOG_DATABASE_ID`，並由使用者執行 `checkUsageLog()` 與測試寫入成功。
 - 使用紀錄與移除「功德系統」已重新部署為正式版本 `@7`。
