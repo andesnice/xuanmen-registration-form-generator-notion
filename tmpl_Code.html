@@ -163,7 +163,7 @@ function effectiveItems_(force) {
     })
     .filter(function (it) { return it.id; });
   list.sort(function (a, b) { return (a.sort || 0) - (b.sort || 0); });
-  if (!list.length) { __ITEMS_CACHE = fallback; return fallback; }
+  // 查詢成功但全部停用時必須回空清單；退回快照會讓已下架品項重新開賣。
   __ITEMS_CACHE = list;
   return list;
 }
@@ -247,10 +247,9 @@ function itemCreateApi(password, fields) {
   var name = cleanText_(fields.name, '品項名稱', APP_LIMITS.NAME, true);
   if (!name) return { ok: false, error: '品項名稱必填' };
   var q = notionQueryDb_(itemDb);
-  if (q.ok) {
-    var dup = (q.pages || []).some(function (p) { return p.properties && gTitle_(p.properties['品項名稱']).trim() === name; });
-    if (dup) return { ok: false, error: '已有同名品項「' + name + '」，請改名或直接編輯那一筆' };
-  }
+  if (!q.ok) return { ok: false, error: '無法確認商品檔是否有同名品項：' + q.error };
+  var dup = (q.pages || []).some(function (p) { return p.properties && gTitle_(p.properties['品項名稱']).trim() === name; });
+  if (dup) return { ok: false, error: '已有同名品項「' + name + '」，請改名或直接編輯那一筆' };
   // 預設值：計價固定單價、啟用、排序接最後
   if (fields.pricingMode === undefined) fields.pricingMode = '固定單價';
   if (fields.enabled === undefined) fields.enabled = true;
@@ -274,6 +273,19 @@ function itemUpdateApi(password, pageId, fields) {
   pageId = String(pageId || '');
   if (!/^(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$/.test(pageId)) return { ok: false, error: 'pageId 格式不正確' };
   fields = fields || {};
+  // pageId 來自瀏覽器，寫入前確認它屬於本活動商品檔，改名也要保住唯一 join key。
+  var q = notionQueryDb_(notionItemDbId_());
+  if (!q.ok) return { ok: false, error: '無法確認商品檔品項：' + q.error };
+  var target = (q.pages || []).filter(function (p) { return p && normId_(p.id) === normId_(pageId); })[0];
+  if (!target) return { ok: false, error: '找不到此活動的商品品項' };
+  if (fields.name !== undefined) {
+    var name = cleanText_(fields.name, '品項名稱', APP_LIMITS.NAME, true);
+    if (!name) return { ok: false, error: '品項名稱必填' };
+    var duplicate = (q.pages || []).some(function (p) {
+      return p && p.properties && normId_(p.id) !== normId_(pageId) && gTitle_(p.properties['品項名稱']).trim() === name;
+    });
+    if (duplicate) return { ok: false, error: '已有同名品項「' + name + '」，請改名或直接編輯那一筆' };
+  }
   var b = buildItemProperties_(fields, false);
   if (!b.ok) return b;
   if (!Object.keys(b.props).length) return { ok: false, error: '沒有要更新的欄位' };
@@ -744,13 +756,12 @@ function publicCancelApi(registrationId, phone) {
     var found = publicLookupApi(registrationId, phone);
     if (!found.ok) return found;
     var rows = found.data || [];
-    if (rows.every(function (r) { return !isActiveRow_(r); })) return { ok: true, count: 0, alreadyCancelled: true };
     var activeRows = rows.filter(isActiveRow_);
     var cancelledAt = new Date().toISOString();
     var masterProps = { '報名狀態': { select: { name: '已取消' } }, '取消時間': { date: { start: cancelledAt } } };
     // 先把要取消的訂單頁 ID 收集起來，等等連同它們的明細一起標記。
     var orderIds = {};
-    activeRows.forEach(function (r) { orderIds[normId_(r.pageId)] = true; });
+    rows.forEach(function (r) { orderIds[normId_(r.pageId)] = true; });
     var wrote = 0;
     for (var i = 0; i < activeRows.length; i++) {
       if (wrote > 0) Utilities.sleep(350);
@@ -760,16 +771,17 @@ function publicCancelApi(registrationId, phone) {
     }
     // 連帶取消交易明細（名額靠有效明細計算，不取消會無法釋出）
     var dq = queryAllDetails_();
-    if (dq.ok) {
-      var dPages = (dq.pages || []).filter(function (p) {
+    if (!dq.ok) return { ok: false, error: '主檔已取消，但讀取交易明細失敗：' + dq.error, partial: true, count: activeRows.length };
+    var dPages = (dq.pages || []).filter(function (p) {
         return p && p.properties && orderIds[normId_(gRel_(p.properties['訂單']))] && (gSel_(p.properties['狀態']) || '有效') !== '已取消';
-      });
-      for (var d = 0; d < dPages.length; d++) {
-        Utilities.sleep(350);
-        notionApi_('patch', '/pages/' + dPages[d].id, { properties: { '狀態': { select: { name: '已取消' } } } });
-      }
+    });
+    for (var d = 0; d < dPages.length; d++) {
+      Utilities.sleep(350);
+      var detailResult = notionApi_('patch', '/pages/' + dPages[d].id, { properties: { '狀態': { select: { name: '已取消' } } } });
+      if (!detailResult.ok) return { ok: false, error: '主檔已取消，但交易明細取消失敗：' + detailResult.error, partial: true, count: activeRows.length };
     }
-    return { ok: true, count: activeRows.length, cancelledAt: cancelledAt };
+    return { ok: true, count: activeRows.length, cancelledAt: cancelledAt,
+      alreadyCancelled: activeRows.length === 0 && dPages.length === 0 };
   } catch (err) {
     return { ok: false, error: String(err && err.message ? err.message : err) };
   } finally {

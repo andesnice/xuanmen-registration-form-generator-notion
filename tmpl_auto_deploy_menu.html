@@ -227,9 +227,25 @@ function Open-AuthorizationGuide {
 if (-not (Get-Command clasp -ErrorAction SilentlyContinue)) {
   Clear-Host
   Write-Host '找不到 Google clasp 部署工具。' -ForegroundColor Red
-  Write-Host '請先安裝 Node.js，再執行：npm install -g @google/clasp'
-  Wait-ForUser
-  exit 1
+  if (-not (Get-Command node -ErrorAction SilentlyContinue) -or -not (Get-Command npm -ErrorAction SilentlyContinue)) {
+    Write-Host '請先安裝 Node.js（含 npm）：https://nodejs.org/，安裝後重新開啟此選單。' -ForegroundColor Yellow
+    Wait-ForUser
+    exit 1
+  }
+  $installChoice = Read-Host '現在安裝 clasp 3.3.0 嗎？安裝後仍需在瀏覽器登入 Google 帳號 (Y/N)'
+  if ($installChoice -notmatch '^[Yy]$') { exit 1 }
+  & npm install -g '@google/clasp@3.3.0'
+  if ($LASTEXITCODE -ne 0) {
+    Write-Host 'clasp 安裝失敗，請保留上方錯誤訊息。' -ForegroundColor Red
+    Wait-ForUser
+    exit 1
+  }
+  if (-not (Get-Command clasp -ErrorAction SilentlyContinue)) {
+    Write-Host '安裝已完成，但此視窗尚找不到 clasp；請關閉並重新開啟部署選單。' -ForegroundColor Yellow
+    Wait-ForUser
+    exit 1
+  }
+  Write-Host 'clasp 已安裝。接下來請在選單選擇登入 Google 帳號。' -ForegroundColor Green
 }
 
 if ($Validate) {

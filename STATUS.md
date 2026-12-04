@@ -1,6 +1,14 @@
 # 報名表產生器（Notion 版）目前進度
 
-最後核對：2026-11-25。此檔依 `D:/temples/玄門/_AI共用架構紀錄.md` 〇之五，是本專案的單一現況入口；專案 `CLAUDE.md` 開頭的舊版號／舊進度只是歷史紀錄，衝突時以本檔為準。
+最後核對：2026-12-04。此檔依 `D:/temples/玄門/_AI共用架構紀錄.md` 〇之五，是本專案的單一現況入口；專案 `CLAUDE.md` 開頭的舊版號／舊進度只是歷史紀錄，衝突時以本檔為準。
+
+## 2026-12-04 驗收續行
+
+- 使用者表示已透過模擬器驗證可用，並提供 Notion 活動頁含商品檔、訂單主檔、交易明細三張資料庫的截圖；此證據可確認建表畫面，尚不能替代本輪對正式 `/exec` 的實際 submit／取消／改價回讀。
+- 靜態驗收找到並修正：商品全停用時誤回舊品項快照；取消明細失敗卻回成功及重試無法補取消；新增商品查詢失敗仍寫入；更新商品未核對所屬資料庫及同名。前台與查詢頁已接受空商品清單。修正位於 `tmpl_Code.html`、`tmpl_index.html`、`tmpl_lookup.html`，回歸測試在 `tests/notion-template-safety.tests.cjs`。
+- 產出 zip 的 `tmpl_auto_deploy_menu.html` 原先缺 clasp 只提示手動安裝；現改為偵測 Node.js／npm，存在時詢問使用者是否安裝 clasp 3.3.0，缺 Node.js 時顯示安裝網址。未在無人確認下自動安裝，也未測過全新 Windows 電腦。
+- 本機驗證：`node tests/notion-template-safety.tests.cjs`、`pwsh -NoProfile -File tests/deployment-profile.tests.ps1` 均 OK；`git diff --check` 無錯。
+- 部署卡點：`clasp list-deployments` 回 `invalid_grant`／`invalid_rapt`，目前 Google 授權須由部署帳號重新登入；本輪尚未 push GAS、建立新版本或 redeploy。完成登入後先核對帳號為 `andesnice@gmail.com` 與既有部署 ID，再推送。
 
 ## 目前狀態：三層資料模型改版＋商品管理後台已 redeploy 上線 @13（尚未實打 Notion 驗證）
 

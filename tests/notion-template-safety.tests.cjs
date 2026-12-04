@@ -380,6 +380,30 @@ assert.equal(failedPartialRetry.partial, true);
 assert.equal(failedPartialRetry.count, 0);
 assert.deepEqual(events, ['lock', 'lookup', 'cancel-patch-failed', 'release']);
 
+// 主檔已取消後，明細讀取或寫入失敗不得回報整筆成功。
+context.notionApi_ = () => ({ ok: true, data: {} });
+context.queryAllDetails_ = () => ({ ok: false, error: 'detail query failed' });
+const detailQueryFailure = context.publicCancelApi('R-TEST', '0912345678');
+assert.equal(detailQueryFailure.ok, false);
+assert.equal(detailQueryFailure.partial, true);
+assert.match(detailQueryFailure.error, /detail query failed/);
+context.queryAllDetails_ = () => ({ ok: true, pages: [
+  { id: 'detail-1', properties: { '訂單': { relation: [{ id: secondId }] }, '狀態': { select: { name: '有效' } } } }
+] });
+context.notionApi_ = (method, apiPath) => apiPath === '/pages/detail-1'
+  ? { ok: false, error: 'detail patch failed' } : { ok: true, data: {} };
+const detailPatchFailure = context.publicCancelApi('R-TEST', '0912345678');
+assert.equal(detailPatchFailure.ok, false);
+assert.equal(detailPatchFailure.partial, true);
+assert.match(detailPatchFailure.error, /detail patch failed/);
+context.publicLookupApi = () => ({ ok: true, data: [{ pageId: secondId, '報名狀態': '已取消' }] });
+context.notionApi_ = () => ({ ok: true, data: {} });
+const detailRetry = context.publicCancelApi('R-TEST', '0912345678');
+assert.equal(detailRetry.ok, true);
+assert.equal(detailRetry.count, 0);
+assert.equal(detailRetry.alreadyCancelled, false);
+context.queryAllDetails_ = () => ({ ok: true, pages: [] });
+
 events.length = 0;
 context.publicLookupApi = () => {
   events.push('lookup');
@@ -1025,5 +1049,44 @@ try {
   assert.ok(resolvedSmokeRoot.startsWith(resolvedTempRoot) && path.basename(resolvedSmokeRoot).startsWith('xuanmen-generated-deploy-'));
   fs.rmSync(resolvedSmokeRoot, { recursive: true, force: true });
 }
+
+// 商品檔查詢成功但全部停用時，不能讓 CONFIG 快照的舊品項復活。
+const itemContext = { CONFIG: context.CONFIG, notionItemDbId_: () => 'item-db' };
+vm.createContext(itemContext);
+vm.runInContext(utilsSource, itemContext, { filename: 'item-Utils.gs' });
+vm.runInContext(codeSource, itemContext, { filename: 'item-Code.gs' });
+const itemId = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+const otherId = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+const itemPage = (id, name, enabled) => ({ id, properties: {
+  '品項名稱': { title: [{ plain_text: name }] }, '啟用': { checkbox: enabled }
+} });
+let itemRows = [itemPage(itemId, '供品', false)];
+let itemQueryError = false;
+const itemWrites = [];
+itemContext.notionQueryDb_ = () => itemQueryError
+  ? { ok: false, error: 'query failed' } : { ok: true, pages: itemRows };
+itemContext.notionApi_ = (method, apiPath, body) => {
+  itemWrites.push({ method, apiPath, body });
+  return { ok: true, data: { id: itemId } };
+};
+assert.equal(itemContext.effectiveItems_(true).length, 0);
+itemQueryError = true;
+assert.equal(itemContext.effectiveItems_(true).length, 1); // 真正讀取失敗才 fallback
+assert.equal(itemContext.itemCreateApi('test-password', { name: '新供品' }).ok, false);
+assert.equal(itemWrites.length, 0);
+itemQueryError = false;
+assert.equal(itemContext.itemCreateApi('test-password', { name: '供品' }).ok, false);
+assert.equal(itemContext.itemUpdateApi('test-password', otherId, { price: 50 }).ok, false);
+assert.equal(itemWrites.length, 0);
+itemRows = [itemPage(itemId, '供品', true), itemPage(otherId, '新供品', true)];
+assert.equal(itemContext.itemUpdateApi('test-password', itemId, { name: '新供品' }).ok, false);
+assert.equal(itemWrites.length, 0);
+assert.equal(itemContext.itemUpdateApi('test-password', itemId, { price: 50 }).ok, true);
+assert.equal(itemWrites.length, 1);
+assert.equal(itemWrites[0].apiPath, '/pages/' + itemId);
+const indexSource = fs.readFileSync(path.join(root, 'tmpl_index.html'), 'utf8');
+const lookupSource = fs.readFileSync(path.join(root, 'tmpl_lookup.html'), 'utf8');
+assert.match(indexSource, /Array\.isArray\(r\.items\).*ITEMS = r\.items/s);
+assert.match(lookupSource, /Array\.isArray\(r\.items\)\)ITEMS=r\.items/);
 
 console.log('notion template safety tests: OK');

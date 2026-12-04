@@ -363,7 +363,7 @@ renderItems();
 (function loadItems(){
   if (typeof google === 'undefined' || !google.script || !google.script.run) return;
   google.script.run.withSuccessHandler(function(r){
-    if (!r || !r.ok || !r.items || !r.items.length) return; // 查失敗／空 → 保留快照
+    if (!r || !r.ok || !Array.isArray(r.items)) return; // 查失敗才保留快照；空陣列代表全部停用
     ITEMS = r.items;
     renderItems();
   }).withFailureHandler(function(){ /* 失敗退回快照，不動畫面 */ }).itemsLoadApi();

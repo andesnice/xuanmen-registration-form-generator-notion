@@ -50,7 +50,7 @@ function lookup(){
   $('gateMsg').textContent='查詢中…';
   google.script.run.withSuccessHandler(function(r){
     if(!r||!r.ok){$('gateMsg').className='msg err';$('gateMsg').textContent=(r&&r.error)||'查詢失敗';return}
-    ROWS=r.data||[];CLOSED=!!r.closed;CANCELLED=!!r.cancelled;PARTIAL=!!r.partiallyCancelled;STATE=r.state||{};if(Array.isArray(r.items)&&r.items.length)ITEMS=r.items;$('gateMsg').textContent='';render();
+    ROWS=r.data||[];CLOSED=!!r.closed;CANCELLED=!!r.cancelled;PARTIAL=!!r.partiallyCancelled;STATE=r.state||{};if(Array.isArray(r.items))ITEMS=r.items;$('gateMsg').textContent='';render();
   }).withFailureHandler(function(e){$('gateMsg').className='msg err';$('gateMsg').textContent=e.message}).publicLookupApi($('reg').value.trim(),$('phone').value.trim());
 }
 function sharedInput(k,v,type,opts,label){
