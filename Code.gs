@@ -1023,6 +1023,7 @@ function buildFiles_(cfg) {
     { name: 'close.html', content: fill_(tpl_('tmpl_close'), extend_(map, { CFG_INJECT: closeInject })) },
     // 一鍵部署（雙擊 .bat → 選單 → deploy.ps1）；每個 Google 帳號隔離 Script/部署 ID，bat 需 CRLF
     { name: '自動部署.bat', content: rawTpl_('tmpl_auto_deploy_bat').replace(/\r?\n/g, '\r\n') },
+    { name: 'deployment-bootstrap.ps1', content: '\uFEFF' + rawTpl_('tmpl_auto_deploy_bootstrap') },
     { name: 'deployment-account.ps1', content: rawTpl_('tmpl_auto_deploy_account') },
     { name: 'deployment-menu.ps1', content: rawTpl_('tmpl_auto_deploy_menu') },
     { name: 'deploy.ps1', content: rawTpl_('tmpl_auto_deploy_ps1') },

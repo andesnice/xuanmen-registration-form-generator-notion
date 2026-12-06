@@ -45,7 +45,7 @@ function Assert-ClaspSuccess($action) {
 function Invoke-GeneratorPreflight {
   Write-Host '> 部署前檢查：產生器語法、產物與部署腳本...' -ForegroundColor Cyan
   if (-not (Get-Command node -ErrorAction SilentlyContinue)) { Fail '找不到 Node.js，無法執行部署前語法檢查。' }
-  $required = @('Code.gs','ui.html','appsscript.json','tests\notion-template-safety.tests.cjs','tests\deployment-profile.tests.ps1')
+  $required = @('Code.gs','ui.html','appsscript.json','tests\notion-template-safety.tests.cjs','tests\deployment-profile.tests.ps1','tests\deployment-bootstrap.tests.ps1','tests\portable-package.tests.cjs')
   foreach ($name in $required) {
     if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot $name))) { Fail "部署前檢查失敗：缺少 $name" }
   }
@@ -61,6 +61,10 @@ function Invoke-GeneratorPreflight {
   if ($LASTEXITCODE -ne 0) { Fail "部署前檢查失敗：產生器／產物測試錯誤（代碼 $LASTEXITCODE）。" }
   & pwsh -NoLogo -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'tests\deployment-profile.tests.ps1')
   if ($LASTEXITCODE -ne 0) { Fail "部署前檢查失敗：部署腳本測試錯誤（代碼 $LASTEXITCODE）。" }
+  & pwsh -NoLogo -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'tests\deployment-bootstrap.tests.ps1')
+  if ($LASTEXITCODE -ne 0) { Fail "部署前檢查失敗：可攜工具測試錯誤（代碼 $LASTEXITCODE）。" }
+  & node (Join-Path $PSScriptRoot 'tests\portable-package.tests.cjs')
+  if ($LASTEXITCODE -ne 0) { Fail "部署前檢查失敗：產包測試錯誤（代碼 $LASTEXITCODE）。" }
   Write-Host '  部署前檢查通過。' -ForegroundColor Green
 }
 
@@ -175,8 +179,18 @@ Assert-ClaspSuccess "推送程式碼"
 
 if ($deployId) {
   Write-Host "> 重新部署到既有部署（網址不變）：$deployId" -ForegroundColor Cyan
-  clasp deploy -i $deployId -d $desc | Out-Null
+  $versionOutput = (& clasp create-version $desc 2>&1 | Out-String).Trim()
+  Assert-ClaspSuccess "建立版本"
+  $versionMatch = [regex]::Match($versionOutput, 'Created version\s+(\d+)')
+  if (-not $versionMatch.Success) { Fail "無法辨識新版本號：$versionOutput" }
+  $versionNumber = [int]$versionMatch.Groups[1].Value
+  clasp redeploy $deployId --versionNumber $versionNumber --description $desc
   Assert-ClaspSuccess "重新部署"
+  $deploymentOutput = (clasp list-deployments 2>&1 | Out-String).Trim()
+  Assert-ClaspSuccess "回讀部署版本"
+  if ($deploymentOutput -notmatch ([regex]::Escape($deployId) + '\s+@' + $versionNumber + '(?:\s|$)')) {
+    Fail "正式部署未指向 @$versionNumber；請保留上方訊息聯絡維護者。"
+  }
 } else {
   Write-Host "> 建立新部署..." -ForegroundColor Cyan
   $out = (clasp deploy -d $desc 2>&1 | Out-String)

@@ -69,16 +69,16 @@ function Invoke-ActivityPreflight {
 }
 
 if (-not (Get-Command clasp -ErrorAction SilentlyContinue)) {
-  Fail '找不到 clasp。請先安裝：npm install -g @google/clasp'
+  Fail '找不到 clasp。請關閉後重新雙擊「自動部署.bat」準備工具。'
 }
 $claspVersionText = (& clasp --version 2>&1 | Out-String).Trim()
 $claspVersionMatch = [regex]::Match($claspVersionText, '\d+\.\d+\.\d+')
 if ($LASTEXITCODE -ne 0 -or -not $claspVersionMatch.Success) {
-  Fail '無法確認 clasp 版本。請重新安裝：npm install -g @google/clasp@3'
+  Fail '無法確認 clasp 版本。請關閉後重新雙擊「自動部署.bat」準備工具。'
 }
 $claspVersion = [version]$claspVersionMatch.Value
 if ($claspVersion.Major -ne 3 -or $claspVersion -lt [version]'3.3.0') {
-  Fail "目前 clasp $claspVersion 未經此部署流程驗證；請安裝 3.3.x：npm install -g @google/clasp@3.3.0"
+  Fail "目前 clasp $claspVersion 未經此部署流程驗證；請關閉後重新雙擊「自動部署.bat」準備工具。"
 }
 Write-Host "  clasp $claspVersion（版本檢查通過）" -ForegroundColor DarkGray
 
@@ -173,8 +173,18 @@ Assert-ClaspSuccess '推送程式碼'
 
 if ($deployId) {
   Write-Host "> 更新既有部署（網址不變）：$deployId" -ForegroundColor Cyan
-  clasp deploy -i $deployId -d $desc | Out-Null
+  $versionOutput = (& clasp create-version $desc 2>&1 | Out-String).Trim()
+  Assert-ClaspSuccess '建立版本'
+  $versionMatch = [regex]::Match($versionOutput, 'Created version\s+(\d+)')
+  if (-not $versionMatch.Success) { Fail "無法辨識新版本號：$versionOutput" }
+  $versionNumber = [int]$versionMatch.Groups[1].Value
+  clasp redeploy $deployId --versionNumber $versionNumber --description $desc
   Assert-ClaspSuccess '更新部署'
+  $deploymentOutput = (clasp list-deployments 2>&1 | Out-String).Trim()
+  Assert-ClaspSuccess '回讀部署版本'
+  if ($deploymentOutput -notmatch ([regex]::Escape($deployId) + '\s+@' + $versionNumber + '(?:\s|$)')) {
+    Fail "正式部署未指向 @$versionNumber；請保留上方訊息聯絡維護者。"
+  }
 } else {
   Write-Host '> 建立新部署...' -ForegroundColor Cyan
   $out = (clasp deploy -d $desc 2>&1 | Out-String)

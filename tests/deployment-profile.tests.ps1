@@ -48,6 +48,16 @@ function Assert-AccountSelectionPropagation([string]$MenuPath, [string]$DeployPa
   }
 }
 
+function Assert-VersionedRedeploy([string]$Path) {
+  $source = Get-Content -LiteralPath $Path -Raw
+  if ($source -notmatch 'clasp create-version' -or
+      $source -notmatch 'clasp redeploy \$deployId --versionNumber \$versionNumber' -or
+      $source -notmatch 'clasp list-deployments' -or
+      $source -match 'clasp deploy -i') {
+    throw "既有部署必須建立版本、明確更新並回讀：$Path"
+  }
+}
+
 $projectRoot = Split-Path -Parent $PSScriptRoot
 @(
   'deploy.ps1',
@@ -61,6 +71,8 @@ Assert-PreflightBeforeMutation (Join-Path $projectRoot 'deploy.ps1') 'Invoke-Gen
 Assert-PreflightBeforeMutation (Join-Path $projectRoot 'tmpl_auto_deploy_ps1.html') 'Invoke-ActivityPreflight'
 Assert-AccountSelectionPropagation (Join-Path $projectRoot 'deployment-menu.ps1') (Join-Path $projectRoot 'deploy.ps1')
 Assert-AccountSelectionPropagation (Join-Path $projectRoot 'tmpl_auto_deploy_menu.html') (Join-Path $projectRoot 'tmpl_auto_deploy_ps1.html')
+Assert-VersionedRedeploy (Join-Path $projectRoot 'deploy.ps1')
+Assert-VersionedRedeploy (Join-Path $projectRoot 'tmpl_auto_deploy_ps1.html')
 
 try {
   New-Item -ItemType Directory -Path $testRoot | Out-Null

@@ -1,18 +1,29 @@
 # 報名表產生器（Notion 版）目前進度
 
-最後核對：2026-12-04。此檔依 `D:/temples/玄門/_AI共用架構紀錄.md` 〇之五，是本專案的單一現況入口；專案 `CLAUDE.md` 開頭的舊版號／舊進度只是歷史紀錄，衝突時以本檔為準。
+最後核對：2026-12-06。此檔依 `D:/temples/玄門/_AI共用架構紀錄.md` 〇之五，是本專案的單一現況入口；專案 `CLAUDE.md` 開頭的舊版號／舊進度只是歷史紀錄，衝突時以本檔為準。
+
+## 2026-12-06 可攜式部署包修正與正式部署
+
+- 修正 `tmpl_auto_deploy_bootstrap.html` 與離線測試檔開頭誤寫成字面 `\\xef\\xbb\\xbf` 的問題；測試改為先把 HTML 模板複製成實際產物的 `.ps1` 再執行。
+- `pwsh -NoProfile -File tests/deployment-bootstrap.tests.ps1` 已通過，涵蓋空白工具環境停下、既有工具、官方網址與 hash 檢查、下載失敗；`tests/deployment-profile.tests.ps1` 與 `notion-template-safety.tests.cjs` 也通過。坑：這次新發現模板開頭的字面 BOM 與 `.html` 不能直接當 `.ps1` 執行，已修於模板及測試。
+- `tests/portable-package.tests.cjs` 已驗證 `buildFiles_` 會產出五個部署檔，產出的 bootstrap 含真正 UTF-8 BOM 且可由 Windows PowerShell 解析；`clasp status --json` 確認新模板列在 `filesToPush`。clasp 3.3.0 官方 npm 封裝另釘選本機核對的 SHA-256，下載後驗證才交給 npm 安裝。
+- 已核對 `andesnice@gmail.com` 帳號及既有部署 ID，推送 19 個 GAS 檔案，建立版本 16，明確執行 `clasp redeploy ... --versionNumber 16`；`clasp list-deployments` 回讀正式網址指向 @16。部署腳本與產出模板改為「建立版本 → 明確重新部署 → 回讀版本」，避免之前只建立版本而網址仍在舊版。
+- 尚未以正式產生器實際下載 zip，也未在未預裝工具的全新 Windows x64 電腦測過自動下載與首次部署；不得把本機離線測試視為正式包驗收。
 
 ## 2026-12-04 驗收續行
 
+- 正式 @14 的 Notion「一鍵檢查連線」於 2026-12-04 實際畫面回 `UrlFetchApp.fetch` 缺 `script.external_request` 權限；尚未打到 Notion，不能判斷 token／DB ID 有問題。`Code.gs:542` 的 `authorizeApp()` 已呼叫 `ScriptApp.requireAllScopes(FULL)`；需部署擁有者在產生器 GAS 編輯器手動執行並允許外部連線，再回正式頁重試。`clasp login` 只授權 CLI，不能代替此步。錄影流程暫停在這個授權卡點。
+- **正式部署已回讀確認為 @14**：`clasp list-deployments` 顯示既有部署 ID `AKfycbx9UMfie4J0KNXudOD0yyEjmdkVT8c7T1MsYs0D--EVc0mjW2sP9P3ZzaApy11cPhmK2Q @14`。第一次一鍵部署後僅建立版本 14、正式部署仍指 @13；已明確執行 `clasp redeploy ... --versionNumber 14` 並回讀修正。
+- 操作影片製作中：已錄活動設定段落於 `screenshots/operation-video/01-generator-settings.mp4`；實際建 DB、下載 zip 與部署段落等待使用者在自己的 Chrome 頁輸入 Notion Integration Token 和活動總資料庫 ID，並下載測試 zip。未錄到或部署的部分不算完成。
 - 使用者表示已透過模擬器驗證可用，並提供 Notion 活動頁含商品檔、訂單主檔、交易明細三張資料庫的截圖；此證據可確認建表畫面，尚不能替代本輪對正式 `/exec` 的實際 submit／取消／改價回讀。
 - 靜態驗收找到並修正：商品全停用時誤回舊品項快照；取消明細失敗卻回成功及重試無法補取消；新增商品查詢失敗仍寫入；更新商品未核對所屬資料庫及同名。前台與查詢頁已接受空商品清單。修正位於 `tmpl_Code.html`、`tmpl_index.html`、`tmpl_lookup.html`，回歸測試在 `tests/notion-template-safety.tests.cjs`。
 - 產出 zip 的 `tmpl_auto_deploy_menu.html` 原先缺 clasp 只提示手動安裝；現改為偵測 Node.js／npm，存在時詢問使用者是否安裝 clasp 3.3.0，缺 Node.js 時顯示安裝網址。未在無人確認下自動安裝，也未測過全新 Windows 電腦。
 - 本機驗證：`node tests/notion-template-safety.tests.cjs`、`pwsh -NoProfile -File tests/deployment-profile.tests.ps1` 均 OK；`git diff --check` 無錯。
-- 部署卡點：`clasp list-deployments` 回 `invalid_grant`／`invalid_rapt`，目前 Google 授權須由部署帳號重新登入；本輪尚未 push GAS、建立新版本或 redeploy。完成登入後先核對帳號為 `andesnice@gmail.com` 與既有部署 ID，再推送。
+- 已解除的部署卡點：`clasp list-deployments` 曾回 `invalid_grant`／`invalid_rapt`；使用者重新登入後，已核對 `andesnice@gmail.com`、push GAS、建立 @14 並重新部署成功。
 
-## 目前狀態：三層資料模型改版＋商品管理後台已 redeploy 上線 @13（尚未實打 Notion 驗證）
+## 目前狀態：正式部署 @16（三層資料模型及可攜式部署包；尚未實打 Notion 驗證）
 
-- **線上現況**：對外正式部署 **2026-11-26 已 redeploy 至 @13（三層資料模型＋商品管理後台）**，網址不變（`AKfycbx9…/exec`、access=MYSELF 只有擁有者能開）。commit `cc2e947` 已 push 到私有 repo `xuanmen-registration-form-generator-notion` 的 main。clasp 已重新登入（擁有者 `andesnice@gmail.com`），`invalid_grant` 已解除。
+- **線上現況**：對外正式部署於 2026-12-06 已 redeploy 至 @16，網址不變（`AKfycbx9…/exec`）。部署版本以本檔開頭的當輪 `clasp list-deployments` 回讀為準；先前 @13、@14 為歷史。clasp 登入擁有者為 `andesnice@gmail.com`。
 - 🔴 **仍未實打 Notion 端到端驗證**：@13 是「測試綠＋靜態審查」就上線的，沒有真的用它產一張三層表、建三層 DB、跑 submit／取消／後台改品項。上線≠已驗；依賴前請先產一張測試表驗過。
 - 🌐 **2026-11-26 此 repo 已轉 PUBLIC**（使用者拍板，覆蓋 2026-08-15「全部 private 不轉 public」的舊決定；僅此一個 repo 例外）。公開前已掃過工作目錄＋全部歷史無 Notion/Google 金鑰；真 token 在 Script Properties 不在 repo。repo 內含使用者 Email 與回報用 DB ID（`3a48db83…`／`d7a8da3c…`），使用者同意公開。🔴 **之後任何 commit 進此 repo 前，務必再掃一次不要混進活的憑證**。
 - **本輪完成的是「產生器本體改成一律產出三層資料模型」**：訂單主檔 ← 交易明細 → 商品檔（項目設定檔）。即使最單純的活動也走三層；只產新表，**沒有舊表遷移工具**。

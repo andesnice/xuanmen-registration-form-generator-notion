@@ -1,0 +1,114 @@
+param([switch]$Validate, [string]$ToolRoot = '')
+
+$ErrorActionPreference = 'Stop'
+if (-not $ToolRoot) { $ToolRoot = Join-Path $env:LOCALAPPDATA 'XuanmenRegistrationTools' }
+$ToolRoot = [IO.Path]::GetFullPath($ToolRoot).TrimEnd([IO.Path]::DirectorySeparatorChar)
+if ($ToolRoot -eq [IO.Path]::GetPathRoot($ToolRoot).TrimEnd([IO.Path]::DirectorySeparatorChar)) { throw '工具目錄不可設在磁碟根目錄。' }
+$psVersion = '7.4.22'
+$psHash = '5F89F51860A1A3B07937945663AFD7CBD44387361FF9985F5758939CB9BD6359'
+$nodeVersion = '22.15.0'
+$nodeHash = '06067D4F0D463F90ED803D5ECA5B039A05DEC5D70FC7B7CC254803A59BD0E27C'
+$claspHash = 'B05ED840C48303F49D7E532E573EDFE8A40A0612E56DFFFB338AFCAD9F19FC88'
+$psDir = Join-Path $ToolRoot "powershell-$psVersion"
+$nodeDir = Join-Path $ToolRoot "node-$nodeVersion"
+$claspDir = Join-Path $ToolRoot 'clasp-3.3.0'
+
+function Test-VersionCommand([string]$File, [string]$Pattern) {
+  if (-not $File -or -not (Test-Path -LiteralPath $File)) { return $false }
+  try { return ((& $File --version 2>$null | Out-String).Trim() -match $Pattern) }
+  catch { return $false }
+}
+function Get-CommandPath([string]$Name) {
+  $cmd = Get-Command $Name -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($cmd) { return $cmd.Source }
+  return ''
+}
+function Get-VerifiedArchive([string]$Url, [string]$ExpectedHash, [string]$Destination) {
+  if ($Url -notmatch '^https://(github\.com/PowerShell/PowerShell/releases/download/|nodejs\.org/dist/|registry\.npmjs\.org/@google/clasp/-/clasp-3\.3\.0\.tgz$)') { throw "非官方下載網址：$Url" }
+  [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+  Invoke-WebRequest -Uri $Url -OutFile $Destination -UseBasicParsing
+  $actual = (Get-FileHash -LiteralPath $Destination -Algorithm SHA256).Hash
+  if ($actual -ine $ExpectedHash) {
+    Remove-Item -LiteralPath $Destination -Force -ErrorAction SilentlyContinue
+    throw '下載檔 SHA-256 不符，已停止，沒有執行該檔案。'
+  }
+}
+function Assert-ToolChildPath([string]$Path) {
+  $full = [IO.Path]::GetFullPath($Path).TrimEnd([IO.Path]::DirectorySeparatorChar)
+  $root = [IO.Path]::GetFullPath($ToolRoot).TrimEnd([IO.Path]::DirectorySeparatorChar)
+  if (-not $full.StartsWith($root + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+    throw "工具路徑超出允許目錄：$full"
+  }
+}
+function Install-PortableZip([string]$Url, [string]$Hash, [string]$Target, [string]$Subdir, [string]$ExeName) {
+  Assert-ToolChildPath $Target
+  if (Test-Path -LiteralPath (Join-Path $Target $ExeName)) { return }
+  New-Item -ItemType Directory -Path $ToolRoot -Force | Out-Null
+  $zip = Join-Path $ToolRoot ([guid]::NewGuid().ToString() + '.zip')
+  $stage = Join-Path $ToolRoot ([guid]::NewGuid().ToString())
+  try {
+    Write-Host "首次準備工具：下載 $Url" -ForegroundColor Cyan
+    Get-VerifiedArchive $Url $Hash $zip
+    Expand-Archive -LiteralPath $zip -DestinationPath $stage -Force
+    $source = if ($Subdir) { Join-Path $stage $Subdir } else { $stage }
+    Assert-ToolChildPath $source
+    if (-not (Test-Path -LiteralPath (Join-Path $source $ExeName))) { throw "下載檔缺少 $ExeName。" }
+    if (Test-Path -LiteralPath $Target) { Assert-ToolChildPath $Target; Remove-Item -LiteralPath $Target -Recurse -Force }
+    Move-Item -LiteralPath $source -Destination $Target
+  } finally {
+    if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
+    if (Test-Path -LiteralPath $stage) { Assert-ToolChildPath $stage; Remove-Item -LiteralPath $stage -Recurse -Force }
+  }
+}
+function Start-Bootstrap {
+  try {
+    if ($env:PROCESSOR_ARCHITECTURE -ne 'AMD64' -and $env:PROCESSOR_ARCHITEW6432 -ne 'AMD64') {
+      throw '目前僅支援 x64 Windows；ARM64 與 32 位元 Windows 請聯絡維護者。'
+    }
+    $pwsh = Get-CommandPath 'pwsh.exe'
+    if (-not (Test-VersionCommand $pwsh '^PowerShell 7\.|^7\.')) {
+      $pwsh = Join-Path $psDir 'pwsh.exe'
+      if (-not $Validate) { Install-PortableZip "https://github.com/PowerShell/PowerShell/releases/download/v$psVersion/PowerShell-$psVersion-win-x64.zip" $psHash $psDir '' 'pwsh.exe' }
+    }
+    if (-not (Test-VersionCommand $pwsh '^PowerShell 7\.|^7\.')) { throw 'PowerShell 7 未準備完成。' }
+    $node = Get-CommandPath 'node.exe'
+    if (-not (Test-VersionCommand $node '^v(20|22|24)\.')) {
+      $node = Join-Path $nodeDir 'node.exe'
+      if (-not $Validate) { Install-PortableZip "https://nodejs.org/dist/v$nodeVersion/node-v$nodeVersion-win-x64.zip" $nodeHash $nodeDir "node-v$nodeVersion-win-x64" 'node.exe' }
+    }
+    if (-not (Test-VersionCommand $node '^v(20|22|24)\.')) { throw 'Node.js 未準備完成。' }
+    $nodeBin = Split-Path -Parent $node
+    $env:PATH = "$nodeBin;$env:PATH"
+    $npm = Join-Path $nodeBin 'npm.cmd'
+    if (-not (Test-Path -LiteralPath $npm)) { $npm = Get-CommandPath 'npm.cmd' }
+    if (-not $npm) { throw '找不到 npm，無法準備 clasp。' }
+    $claspBin = Join-Path $claspDir 'node_modules\.bin'
+    $clasp = Get-CommandPath 'clasp.cmd'
+    if (-not (Test-VersionCommand $clasp '^3\.(3|[4-9]|[1-9][0-9])\.')) {
+      $clasp = Join-Path $claspBin 'clasp.cmd'
+      if (-not (Test-VersionCommand $clasp '^3\.3\.0$')) {
+        if ($Validate) { throw 'clasp 尚未準備完成。' }
+        New-Item -ItemType Directory -Path $claspDir -Force | Out-Null
+        $claspTarball = Join-Path $ToolRoot ([guid]::NewGuid().ToString() + '.tgz')
+        try {
+          Write-Host '首次準備 clasp 3.3.0（安裝在目前使用者的資料夾）...' -ForegroundColor Cyan
+          Get-VerifiedArchive 'https://registry.npmjs.org/@google/clasp/-/clasp-3.3.0.tgz' $claspHash $claspTarball
+          & $npm install --prefix $claspDir $claspTarball --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'clasp 安裝失敗。請保留上方訊息聯絡維護者。' }
+        } finally {
+          if (Test-Path -LiteralPath $claspTarball) { Remove-Item -LiteralPath $claspTarball -Force }
+        }
+      }
+    }
+    if (-not (Test-VersionCommand $clasp '^3\.(3|[4-9]|[1-9][0-9])\.')) { throw 'clasp 版本不符合 3.3.0 以上的 3.x 版本。' }
+    $env:PATH = "$(Split-Path -Parent $pwsh);$(Split-Path -Parent $clasp);$nodeBin;$env:PATH"
+    if ($Validate) { Write-Host '部署工具檢查：OK'; return 0 }
+    & $pwsh -NoLogo -NoProfile -File (Join-Path $PSScriptRoot 'deployment-menu.ps1')
+    return $LASTEXITCODE
+  } catch {
+    Write-Host "部署工具準備失敗：$($_.Exception.Message)" -ForegroundColor Red
+    Write-Host '不需管理員權限；請確認可連線至官方下載網站，或保留畫面聯絡維護者。' -ForegroundColor Yellow
+    return 1
+  }
+}
+if ($MyInvocation.InvocationName -ne '.') { exit (Start-Bootstrap) }
