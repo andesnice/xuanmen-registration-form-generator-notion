@@ -265,6 +265,63 @@ context.CONFIG.CLOSED = true;
 assert.equal(context.registrationState_(Date.UTC(2026, 7, 10, 1, 0)).code, 'manual_closed');
 context.CONFIG.CLOSED = false;
 
+// ── 報名控制：Script Property 覆蓋值優先於 Config.gs；regControlSaveApi 驗證格式與順序 ──
+(function testRegControlOverrides(){
+  const store = {};
+  context.PropertiesService = {
+    getScriptProperties: () => ({
+      getProperty: (k) => (Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null),
+      setProperty: (k, v) => { store[k] = String(v); }
+    })
+  };
+  // Config 窗口 09:00–17:00，無覆蓋時照 Config
+  context.CONFIG.REGISTRATION_START = '2026-08-10T09:00';
+  context.CONFIG.REGISTRATION_END = '2026-08-10T17:00';
+  context.CONFIG.CLOSED = false;
+  assert.equal(context.registrationState_(Date.UTC(2026, 7, 10, 1, 0)).code, 'open');
+  // 覆蓋緊急關閉 → 優先於排程
+  store.REG_CLOSED_OVERRIDE = '1';
+  assert.equal(context.registrationState_(Date.UTC(2026, 7, 10, 1, 0)).code, 'manual_closed');
+  store.REG_CLOSED_OVERRIDE = '0';
+  assert.equal(context.registrationState_(Date.UTC(2026, 7, 10, 1, 0)).code, 'open');
+  // 覆蓋開始／結束 → 用覆蓋值（晚於 Config 窗口一天）
+  store.REG_START_OVERRIDE = '2026-08-11T09:00';
+  store.REG_END_OVERRIDE = '2026-08-11T17:00';
+  assert.equal(context.registrationState_(Date.UTC(2026, 7, 10, 1, 0)).code, 'upcoming');
+  assert.equal(context.registrationState_(Date.UTC(2026, 7, 11, 1, 0)).code, 'open');
+  // 覆蓋為空字串＝該邊界不限制（空字串存在時覆蓋 Config 的開始限制）
+  store.REG_START_OVERRIDE = '';
+  store.REG_END_OVERRIDE = '';
+  assert.equal(context.registrationState_(Date.UTC(2020, 0, 1, 0, 0)).code, 'open');
+  // regControlLoadApi 需密碼
+  assert.equal(context.regControlLoadApi('wrong').ok, false);
+  const loaded = context.regControlLoadApi('test-password');
+  assert.equal(loaded.ok, true);
+  assert.equal(loaded.closed, false);
+  assert.equal(loaded.start, '');
+  assert.equal(loaded.end, '');
+  // regControlSaveApi：未授權／格式／順序
+  assert.equal(context.regControlSaveApi('wrong', {}).ok, false);
+  assert.match(context.regControlSaveApi('test-password', { start: '2026/08/10 09:00' }).error, /格式/);
+  assert.match(context.regControlSaveApi('test-password', { start: '2026-08-10T17:00', end: '2026-08-10T09:00' }).error, /晚於/);
+  // 正常儲存 → 寫入 store、回傳即時狀態
+  const saved = context.regControlSaveApi('test-password', { closed: false, start: '2026-08-10T09:00', end: '2026-08-10T17:00' });
+  assert.equal(saved.ok, true);
+  assert.equal(store.REG_START_OVERRIDE, '2026-08-10T09:00');
+  assert.equal(store.REG_END_OVERRIDE, '2026-08-10T17:00');
+  assert.equal(store.REG_CLOSED_OVERRIDE, '0');
+  assert.equal(context.registrationState_(Date.UTC(2026, 7, 10, 1, 0)).code, 'open');
+  // 緊急關閉存檔 → 立即生效
+  const savedClosed = context.regControlSaveApi('test-password', { closed: true, start: '', end: '' });
+  assert.equal(savedClosed.ok, true);
+  assert.equal(savedClosed.state.code, 'manual_closed');
+  // 清理：移除 PropertiesService（typeof→undefined），後續測試照 Config
+  context.PropertiesService = undefined;
+  context.CONFIG.CLOSED = false;
+})();
+context.CONFIG.REGISTRATION_START = '';
+context.CONFIG.REGISTRATION_END = '';
+
 events.length = 0;
 context.CONFIG.REGISTRATION_START = '2999-01-01T00:00';
 context.CONFIG.REGISTRATION_END = '';
@@ -939,6 +996,35 @@ assert.equal(closeClientConfig.WEB_APP_URL, 'https://script.google.com/macros/s/
 const generatedIndex = generatedFiles.find((f) => f.name === 'index.html').content;
 assert.doesNotMatch(generatedIndex, /href=["']\?page=/);
 assert.match(generatedIndex, /CFG\.WEB_APP_URL[\s\S]*\?page=lookup/);
+// 分享 QR 頁：產出 qr.html，內嵌 QRCode 程式庫、注入 getClientConfig('qr')、不打任何外部 QR 服務
+const generatedQr = generatedFiles.find((f) => f.name === 'qr.html');
+assert.ok(generatedQr, 'generator should output qr.html');
+assert.match(generatedQr.content, /var QRCode/);
+assert.match(generatedQr.content, /getClientConfig\('qr'\)/);
+assert.match(generatedQr.content, /CFG\.WEB_APP_URL/);
+assert.doesNotMatch(generatedQr.content, /\{\{CFG_INJECT\}\}/);
+assert.doesNotMatch(generatedQr.content, /api\.qrserver\.com|chart\.googleapis\.com|quickchart\.io|goqr\.me/i);
+assert.doesNotMatch(generatedQr.content, /test-token|secret|password123/);
+// getClientConfig('qr') 給前端自身網址，不外流密碼
+const qrClientConfig = runtimeConfigContext.getClientConfig('qr');
+assert.equal(qrClientConfig.WEB_APP_URL, 'https://script.google.com/macros/s/TEST/exec');
+assert.equal(Object.hasOwn(qrClientConfig, 'REPORT_PASSWORD'), false);
+// report getClientConfig 帶 WEB_APP_URL（後台「分享 QR」按鈕用），但不帶密碼
+const reportClientConfig = runtimeConfigContext.getClientConfig('report');
+assert.equal(reportClientConfig.WEB_APP_URL, 'https://script.google.com/macros/s/TEST/exec');
+assert.equal(Object.hasOwn(reportClientConfig, 'REPORT_PASSWORD'), false);
+// doGet 有 ?page=qr 路由；報名控制後端函式齊備
+assert.match(generatedServerCode, /page === 'qr'/);
+assert.match(generatedServerCode, /function regOverrides_/);
+assert.match(generatedServerCode, /function regControlLoadApi/);
+assert.match(generatedServerCode, /function regControlSaveApi/);
+// 後台 report.html 有分享 QR 連結與報名控制區塊／串接
+const generatedReportHtml = generatedFiles.find((f) => f.name === 'report.html').content;
+assert.match(generatedReportHtml, /分享 QR/);
+assert.match(generatedReportHtml, /報名控制/);
+assert.match(generatedReportHtml, /regControlLoadApi\(AUTH\)/);
+assert.match(generatedReportHtml, /regControlSaveApi\(AUTH/);
+assert.match(generatedReportHtml, /\?page=qr/);
 const generatedManifest = JSON.parse(generatedFiles.find((f) => f.name === 'appsscript.json').content);
 assert.equal(generatedManifest.timeZone, 'Asia/Taipei');
 assert.equal(generatedManifest.runtimeVersion, 'V8');

@@ -25,16 +25,42 @@ function registrationTimeMs_(value) {
   return utc;
 }
 
+// 後台「報名控制」覆蓋值：優先讀 Script Property（PropertiesService），沒有才退回 Config.gs 預設。
+// 後台存檔即時生效、不必重新部署。PropertiesService 不存在／丟錯時一律退回 CONFIG（本機測試與極端狀況都安全）。
+// Script Property 鍵：REG_CLOSED_OVERRIDE('1'/'0')、REG_START_OVERRIDE、REG_END_OVERRIDE（字串，空字串＝該邊界不限制）。
+function regOverrides_() {
+  var closed = null, start = null, end = null;
+  try {
+    if (typeof PropertiesService !== 'undefined' && PropertiesService.getScriptProperties) {
+      var p = PropertiesService.getScriptProperties();
+      closed = p.getProperty('REG_CLOSED_OVERRIDE');
+      start = p.getProperty('REG_START_OVERRIDE');
+      end = p.getProperty('REG_END_OVERRIDE');
+    }
+  } catch (ignore) {}
+  return {
+    closed: (closed == null) ? !!CONFIG.CLOSED : (String(closed) === '1'),
+    start: (start == null) ? (CONFIG.REGISTRATION_START || '') : String(start),
+    end: (end == null) ? (CONFIG.REGISTRATION_END || '') : String(end),
+    source: {
+      closed: (closed != null) ? 'override' : 'config',
+      start: (start != null) ? 'override' : 'config',
+      end: (end != null) ? 'override' : 'config'
+    }
+  };
+}
+
 function registrationState_(nowMs) {
   var now = nowMs == null ? Date.now() : Number(nowMs);
-  var start = CONFIG.REGISTRATION_START ? registrationTimeMs_(CONFIG.REGISTRATION_START) : null;
-  var end = CONFIG.REGISTRATION_END ? registrationTimeMs_(CONFIG.REGISTRATION_END) : null;
-  if (CONFIG.CLOSED) return { open: false, code: 'manual_closed', message: '報名已截止' };
-  if ((CONFIG.REGISTRATION_START && start == null) || (CONFIG.REGISTRATION_END && end == null)) {
+  var ov = regOverrides_();
+  var start = ov.start ? registrationTimeMs_(ov.start) : null;
+  var end = ov.end ? registrationTimeMs_(ov.end) : null;
+  if (ov.closed) return { open: false, code: 'manual_closed', message: '報名已截止' };
+  if ((ov.start && start == null) || (ov.end && end == null)) {
     return { open: false, code: 'invalid_schedule', message: '報名時間設定異常，請聯絡主辦單位' };
   }
   if (start != null && end != null && end <= start) return { open: false, code: 'invalid_schedule', message: '報名時間設定異常，請聯絡主辦單位' };
-  if (start != null && now < start) return { open: false, code: 'upcoming', message: '報名尚未開放，開放時間：' + CONFIG.REGISTRATION_START.replace('T', ' ') + '（台北時間）' };
+  if (start != null && now < start) return { open: false, code: 'upcoming', message: '報名尚未開放，開放時間：' + ov.start.replace('T', ' ') + '（台北時間）' };
   if (end != null && now >= end) return { open: false, code: 'closed', message: '報名已截止' };
   return { open: true, code: 'open', message: '' };
 }
@@ -53,6 +79,8 @@ function doGet(e) {
 
   if (page === 'report') return render_('report', CONFIG.REPORT_TITLE);
   if (page === 'lookup') return render_('lookup', CONFIG.EVENT_NAME + ' 報名查詢');
+  // ?page=qr 分享 QR 頁：承辦隨時可開（不受報名開關／排程影響），內嵌 QR 繪製、不打任何外部服務。
+  if (page === 'qr') return render_('qr', CONFIG.EVENT_NAME + ' 報名 QR');
 
   // ?page=close 強制狀態頁；無參數時依手動開關／排程導向；?page=form 僅供預覽。
   var state = registrationState_();
@@ -1125,4 +1153,53 @@ function publicResendMailApi(registrationId, phone, email) {
     } catch (ignoreSave) {}
   }
   return { ok: true, email: clean };
+}
+
+// ── 後台「報名控制」：緊急關閉／報名開始／結束，存 Script Property 覆蓋值 ──
+// 後台存檔即時生效、不必重新部署。空字串＝該邊界不限制。皆以 CONFIG.REPORT_PASSWORD 守門。
+function regControlLoadApi(password) {
+  if (String(password || '') !== CONFIG.REPORT_PASSWORD) return { ok: false, error: '未授權' };
+  var ov = regOverrides_();
+  return {
+    ok: true,
+    closed: !!ov.closed,
+    start: ov.start || '',
+    end: ov.end || '',
+    source: ov.source,
+    defaults: {
+      closed: !!CONFIG.CLOSED,
+      start: CONFIG.REGISTRATION_START || '',
+      end: CONFIG.REGISTRATION_END || ''
+    },
+    state: registrationState_()
+  };
+}
+
+function regControlSaveApi(password, settings) {
+  if (String(password || '') !== CONFIG.REPORT_PASSWORD) return { ok: false, error: '未授權' };
+  settings = settings || {};
+  var start = String(settings.start == null ? '' : settings.start).trim();
+  var end = String(settings.end == null ? '' : settings.end).trim();
+  var closed = !!settings.closed;
+  if (start && registrationTimeMs_(start) == null) {
+    return { ok: false, error: '報名開始時間格式不正確（需 YYYY-MM-DDTHH:mm，台北時間）' };
+  }
+  if (end && registrationTimeMs_(end) == null) {
+    return { ok: false, error: '報名結束時間格式不正確（需 YYYY-MM-DDTHH:mm，台北時間）' };
+  }
+  if (start && end && registrationTimeMs_(end) <= registrationTimeMs_(start)) {
+    return { ok: false, error: '報名結束時間必須晚於開始時間' };
+  }
+  try {
+    if (typeof PropertiesService === 'undefined' || !PropertiesService.getScriptProperties) {
+      return { ok: false, error: '此環境無法存取 Script Property' };
+    }
+    var p = PropertiesService.getScriptProperties();
+    p.setProperty('REG_CLOSED_OVERRIDE', closed ? '1' : '0');
+    p.setProperty('REG_START_OVERRIDE', start);
+    p.setProperty('REG_END_OVERRIDE', end);
+  } catch (err) {
+    return { ok: false, error: '儲存失敗：' + (err && err.message ? err.message : err) };
+  }
+  return regControlLoadApi(password);
 }

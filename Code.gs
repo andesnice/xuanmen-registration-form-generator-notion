@@ -1008,6 +1008,7 @@ function buildFiles_(cfg) {
   var idxInject = "var CFG = <?!= JSON.stringify(getClientConfig('index')) ?>;";
   var repInject = "var CFG = <?!= JSON.stringify(getClientConfig('report')) ?>;";
   var closeInject = "var CFG = <?!= JSON.stringify(getClientConfig('close')) ?>;";
+  var qrInject = "var CFG = <?!= JSON.stringify(getClientConfig('qr')) ?>;";
 
   return [
     { name: 'Config.gs', content: fill_(tpl_('tmpl_Config'), map) },
@@ -1021,6 +1022,8 @@ function buildFiles_(cfg) {
     { name: 'report.html', content: fill_(tpl_('tmpl_report'), extend_(map, { CFG_INJECT: repInject })) },
     { name: 'lookup.html', content: fill_(tpl_('tmpl_lookup'), extend_(map, { CFG_INJECT: idxInject })) },
     { name: 'close.html', content: fill_(tpl_('tmpl_close'), extend_(map, { CFG_INJECT: closeInject })) },
+    // 分享 QR 頁：內嵌 qrcodejs（MIT）於瀏覽器繪製 QR，不打任何外部 QR 服務；內容＝本表 Web App 網址
+    { name: 'qr.html', content: fill_(tpl_('tmpl_qr'), extend_(map, { CFG_INJECT: qrInject })) },
     // 一鍵部署（雙擊 .bat → 選單 → deploy.ps1）；每個 Google 帳號隔離 Script/部署 ID，bat 需 CRLF
     { name: '自動部署.bat', content: rawTpl_('tmpl_auto_deploy_bat').replace(/\r?\n/g, '\r\n') },
     { name: 'deployment-bootstrap.ps1', content: '\uFEFF' + rawTpl_('tmpl_auto_deploy_bootstrap') },

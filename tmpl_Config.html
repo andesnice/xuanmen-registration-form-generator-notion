@@ -49,11 +49,22 @@ var CONFIG = {
 
 // 依頁面切分：所有前端頁面都不得帶密碼、Notion token 或 DB ID
 function getClientConfig(page) {
+  if (page === 'qr') {
+    // 分享 QR 頁：只需要標題與自身 Web App 網址（QR 內容＝本表網址，由前端內嵌程式庫繪製）。
+    return {
+      EVENT_NAME: CONFIG.EVENT_NAME,
+      ORG_NAME: CONFIG.ORG_NAME,
+      PAGE_TITLE: CONFIG.PAGE_TITLE,
+      LOGO: CONFIG.LOGO,
+      WEB_APP_URL: ScriptApp.getService().getUrl()
+    };
+  }
   if (page === 'report') {
     return {
       EVENT_NAME: CONFIG.EVENT_NAME,
       ORG_NAME: CONFIG.ORG_NAME,
       REPORT_TITLE: CONFIG.REPORT_TITLE,
+      WEB_APP_URL: ScriptApp.getService().getUrl(),
       REGISTRATION_MODE: CONFIG.REGISTRATION_MODE,
       CUSTOM_FIELDS: CONFIG.CUSTOM_FIELDS,
       QTY_ITEMS: CONFIG.QTY_ITEMS,

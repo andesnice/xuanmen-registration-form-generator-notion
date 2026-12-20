@@ -114,12 +114,14 @@ body .bar input,body .btn,body .tab,body table,body .buy-table,body #mask input,
     <input type="text" id="q" placeholder="搜尋報名人／電話…" oninput="render()">
     <button class="btn ghost" id="refreshBtn" onclick="load()">🔄 重新整理</button>
     <button class="btn" onclick="exportXlsx()">⬇ 匯出 Excel</button>
+    <a class="btn ghost" id="qrLink" href="#" target="_blank" rel="noopener" style="text-decoration:none;display:inline-flex;align-items:center">🔗 分享 QR</a>
     <span id="lastSync" style="color:#8a7a5a;font-size:13px;margin-left:auto"></span>
   </div>
   <div class="tabs">
     <button class="tab on" data-tab="detail" type="button" onclick="switchTab('detail')">📋 報名明細</button>
     <button class="tab" data-tab="buy" type="button" onclick="switchTab('buy')">🛒 物品數量統計</button>
     <button class="tab" data-tab="items" type="button" onclick="switchTab('items')">🏷 商品管理</button>
+    <button class="tab" data-tab="regctl" type="button" onclick="switchTab('regctl')">⚙ 報名控制</button>
   </div>
   <div id="tabDetail">
     <div class="tblwrap"><table><thead id="thead"></thead><tbody id="tbody"></tbody></table></div>
@@ -135,6 +137,31 @@ body .bar input,body .btn,body .tab,body table,body .buy-table,body #mask input,
       這裡直接改的是「商品檔」資料庫，存檔後報名表會即時讀到新價格／品項（不必重新產生或部署）。停用的品項報名表不顯示，但舊訂單明細不受影響。
     </p>
     <div class="tblwrap"><table><thead id="itemsHead"></thead><tbody id="itemsBody"></tbody></table></div>
+  </div>
+  <div id="tabRegctl" style="display:none">
+    <div class="bar" style="margin-top:0">
+      <button class="btn" type="button" id="rcSaveBtn" onclick="saveRegControl()">💾 儲存報名控制</button>
+      <button class="btn ghost" type="button" id="rcReloadBtn" onclick="loadRegControl()">🔄 重新讀取</button>
+      <span id="rcMsg" style="color:#8a7a5a;font-size:13px;margin-left:auto"></span>
+    </div>
+    <p style="color:#8a7a5a;font-size:13px;margin:4px 0 14px">
+      這裡設定的「緊急關閉／報名開始／結束時間」會即時覆蓋程式內的預設值（存進後端 Script Property），存檔後報名表立刻生效，不必重新產生或重新部署。日期留空＝該邊界不限制。優先順序：緊急關閉最優先，其次尚未開放與已截止，最後才是開放中。
+    </p>
+    <div style="max-width:520px">
+      <label style="display:block;margin-bottom:18px;cursor:pointer">
+        <input type="checkbox" id="rcClosed" style="width:auto;margin-right:6px;vertical-align:middle">
+        <b>緊急關閉報名</b>（勾選後立即顯示截止頁，優先於日期）
+      </label>
+      <label style="display:block;margin-bottom:18px">
+        <span style="display:block;margin-bottom:6px">報名開始時間（台北時間）</span>
+        <input type="datetime-local" id="rcStart" style="font-size:16px;padding:8px;border:1px solid var(--line);border-radius:8px;max-width:100%">
+      </label>
+      <label style="display:block;margin-bottom:8px">
+        <span style="display:block;margin-bottom:6px">報名結束時間（台北時間）</span>
+        <input type="datetime-local" id="rcEnd" style="font-size:16px;padding:8px;border:1px solid var(--line);border-radius:8px;max-width:100%">
+      </label>
+    </div>
+    <p id="rcState" style="color:#6a5a40;font-size:13px;margin-top:14px"></p>
   </div>
 </div>
 
@@ -188,6 +215,7 @@ function tryLogin(){
       $('mask').style.display = 'none'; $('app').style.display = 'block';
       $('rtitle').textContent = CFG.REPORT_TITLE || (CFG.EVENT_NAME + ' 後台');
       $('q').placeholder = IS_FAMILY ? ('搜尋報名編號／家庭編號／'+L.CONTACT+'／'+L.PERSON+'／電話…') : ('搜尋報名編號／'+L.PERSON+'／電話…');
+      var ql = $('qrLink'); if (ql) { ql.href = (CFG.WEB_APP_URL || '') + '?page=qr'; }
       load();
     } else { $('pwErr').textContent = '密碼錯誤'; }
   }).withFailureHandler(function(e){ $('pwErr').textContent = '驗證失敗：' + e.message; }).reportLoginApi(pw);
@@ -259,7 +287,49 @@ function switchTab(t){
   $('tabDetail').style.display = (t === 'detail') ? 'block' : 'none';
   $('tabBuy').style.display = (t === 'buy') ? 'block' : 'none';
   $('tabItems').style.display = (t === 'items') ? 'block' : 'none';
+  $('tabRegctl').style.display = (t === 'regctl') ? 'block' : 'none';
   if (t === 'items' && !ITEMS_MANAGE_LOADED) loadItems();
+  if (t === 'regctl' && !REGCTL_LOADED) loadRegControl();
+}
+
+// ── 報名控制：緊急關閉／報名開始／結束（存後端 Script Property，即時生效、不必重新部署）──
+var REGCTL_LOADED = false;
+function rcMsg(t, isErr){ var el=$('rcMsg'); if(el){ el.textContent=t||''; el.style.color=isErr?'#c0392b':'#8a7a5a'; } }
+function rcStateText(st){
+  if(!st) return '';
+  var map={open:'✅ 目前開放報名中',manual_closed:'🔴 目前緊急關閉',upcoming:'⏳ 目前尚未開放',closed:'🔒 目前已截止',invalid_schedule:'⚠ 時間設定異常'};
+  return '目前狀態：' + (map[st.code]||st.code) + (st.message ? ('（'+st.message+'）') : '');
+}
+function fillRegControl(r){
+  $('rcClosed').checked = !!r.closed;
+  $('rcStart').value = r.start || '';
+  $('rcEnd').value = r.end || '';
+  $('rcState').textContent = rcStateText(r.state);
+}
+function loadRegControl(){
+  var btn=$('rcReloadBtn'); if(btn){ btn.disabled=true; }
+  rcMsg('讀取設定中…');
+  google.script.run.withSuccessHandler(function(r){
+    if(btn){ btn.disabled=false; }
+    if(!r || !r.ok){ rcMsg((r&&r.error)||'讀取失敗', true); return; }
+    REGCTL_LOADED = true; fillRegControl(r); rcMsg('');
+  }).withFailureHandler(function(e){
+    if(btn){ btn.disabled=false; }
+    rcMsg('讀取失敗：'+e.message, true);
+  }).regControlLoadApi(AUTH);
+}
+function saveRegControl(){
+  var btn=$('rcSaveBtn'); var old = btn ? btn.textContent : '';
+  if(btn){ btn.disabled=true; btn.textContent='⏳ 儲存中…'; }
+  var payload = { closed: $('rcClosed').checked, start: $('rcStart').value, end: $('rcEnd').value };
+  google.script.run.withSuccessHandler(function(r){
+    if(btn){ btn.disabled=false; btn.textContent=old; }
+    if(!r || !r.ok){ rcMsg((r&&r.error)||'儲存失敗', true); return; }
+    fillRegControl(r); rcMsg('✅ 已儲存，立即生效');
+  }).withFailureHandler(function(e){
+    if(btn){ btn.disabled=false; btn.textContent=old; }
+    rcMsg('儲存失敗：'+e.message, true);
+  }).regControlSaveApi(AUTH, payload);
 }
 
 // ── 商品管理：直接編輯商品檔（存檔後報名表即時生效，不必重新產生／部署）──
